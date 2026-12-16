@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Serpiente - Juego básico</title>
+<style>
+  /* ===== Estilos ===== */
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #10161f; color: #e8eef7;
+    font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    padding: 16px;
+    touch-action: manipulation; /* evita el zoom del teléfono al tocar los botones */
+  }
+  .juego { width: 100%; max-width: 440px; }
+  h1 {
+    margin: 0 0 10px; font-size: 20px; font-weight: 600; letter-spacing: 1px;
+    text-align: center; text-transform: uppercase; color: #7ee787;
+  }
+
+  /* Marcador: puntos, récord y nivel */
+  .marcador { display: flex; gap: 8px; margin-bottom: 10px; font-size: 14px; }
+  .marcador div {
+    flex: 1; background: #1b2432; border: 1px solid #2b3648;
+    border-radius: 8px; padding: 6px 8px; text-align: center;
+  }
+  .marcador span { display: block; font-size: 11px; letter-spacing: 0.5px; text-transform: uppercase; color: #8b9bb4; }
+  .marcador strong { font-size: 18px; color: #ffffff; }
+
+  /* Tablero: siempre cuadrado y adaptable al ancho de la pantalla */
+  .lienzo {
+    position: relative; width: 100%; aspect-ratio: 1 / 1;
+    background: #0b1119; border: 2px solid #2b3648; border-radius: 12px; overflow: hidden;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  /* Capa de mensajes encima del tablero */
+  .capa {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 8px;
+    padding: 20px; text-align: center; background: rgba(11, 17, 25, 0.86);
+  }
+  .capa.oculta { display: none; }
+  .capa h2 { margin: 0; font-size: 22px; color: #7ee787; }
+  .capa p { margin: 0; font-size: 14px; line-height: 1.4; color: #b9c6d8; }
+
+  /* Botones */
+  button {
+    font-family: inherit; cursor: pointer; border: none; border-radius: 10px;
+    background: #2ea043; color: #ffffff; font-size: 15px; font-weight: 600; padding: 10px 22px;
+  }
+  button:active { background: #238636; }
+  .ayuda { margin: 10px 0; font-size: 13px; line-height: 1.4; color: #8b9bb4; text-align: center; }
+
+  /* Controles táctiles (flechas en pantalla) */
+  .controles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-width: 240px; margin: 0 auto; }
+  .controles button {
+    height: 52px; font-size: 22px; border-radius: 12px;
+    background: #1b2432; border: 1px solid #33415a; color: #e8eef7;
+  }
+  .controles button:active { background: #2b3648; }
+  .arriba { grid-column: 2; }
+  .izquierda { grid-column: 1; grid-row: 2; }
+  .abajo { grid-column: 2; grid-row: 2; }
+  .derecha { grid-column: 3; grid-row: 2; }
+</style>
+</head>
+<body>
+  <main class="juego">
+    <h1>Serpiente</h1>
+
+    <!-- Marcador: puntos, récord y nivel actual -->
+    <div class="marcador">
+      <div><span>Puntos</span><strong id="puntos">0</strong></div>
+      <div><span>Récord</span><strong id="record">0</strong></div>
+      <div><span>Nivel</span><strong id="nivel">1</strong></div>
+    </div>
+
+    <!-- Tablero: el canvas dibuja la serpiente y la comida -->
+    <div class="lienzo">
+      <canvas id="lienzo" width="400" height="400"></canvas>
+      <!-- Capa que muestra los mensajes de inicio, pausa, derrota y victoria -->
+      <div class="capa" id="capa">
+        <h2 id="capaTitulo">Serpiente</h2>
+        <p id="capaTexto">Come las manzanas y crece sin chocar.</p>
+        <button id="botonAccion">Jugar</button>
+      </div>
+    </div>
+
+    <p class="ayuda">
+      Muévete con las flechas del teclado (o W A S D) o con los botones.
+      Pausa con P. Come 15 manzanas para ganar.
+    </p>
+
+    <!-- Controles táctiles para jugar en el teléfono -->
+    <div class="controles">
+      <button class="arriba" data-dir="arriba" aria-label="Arriba">▲</button>
+      <button class="izquierda" data-dir="izquierda" aria-label="Izquierda">◀</button>
+      <button class="abajo" data-dir="abajo" aria-label="Abajo">▼</button>
+      <button class="derecha" data-dir="derecha" aria-label="Derecha">▶</button>
+    </div>
+  </main>
+
+<script>
+  "use strict";
+
+  // --- 1. CONFIGURACIÓN DEL JUEGO ---
+
+  const LADO = 20;            // cuántas celdas tiene el tablero por lado (20 x 20)
+  const CELDA = 20;           // tamaño en píxeles de cada celda
+  const OBJETIVO = 15;        // manzanas necesarias para ganar
+  const VELOCIDAD_INICIAL = 160; // milisegundos entre cada paso de la serpiente
+  const VELOCIDAD_MINIMA = 70;   // límite de velocidad (no se puede ir más rápido)
+
+  // Referencias a los elementos del HTML que vamos a usar
+  const lienzo = document.getElementById("lienzo");
+  const ctx = lienzo.getContext("2d");
+  const elPuntos = document.getElementById("puntos");
+  const elRecord = document.getElementById("record");
+  const elNivel = document.getElementById("nivel");
+  const capa = document.getElementById("capa");
+  const capaTitulo = document.getElementById("capaTitulo");
+  const capaTexto = document.getElementById("capaTexto");
+  const botonAccion = document.getElementById("botonAccion");
+
+  // --- 2. ESTADO DEL JUEGO ---
+  // Variables que describen la partida actual.
+
+  let serpiente;          // arreglo de celdas {x, y}; la posición 0 es la cabeza
+  let direccion;          // dirección actual: "arriba", "abajo", "izquierda", "derecha"
+  let direccionPendiente; // dirección pedida por el jugador, se aplica en el próximo paso
+  let comida;             // celda {x, y} donde está la manzana
+  let puntos;             // manzanas comidas en esta partida
+  let estado;             // "listo", "jugando", "pausa", "perdido" o "ganado"
+  let record = 0;         // mejor puntaje guardado en el navegador
+
+  // --- 3. FUNCIONES AUXILIARES ---
+
+  // Devuelve un número entero al azar entre 0 y max-1
+  function azar(max) {
+    return Math.floor(Math.random() * max);
+  }
+
+  // Revisa si una celda ya está ocupada por la serpiente
+  function ocupaSerpiente(x, y) {
+    return serpiente.some(function (parte) { return parte.x === x && parte.y === y; });
+  }
+
+  // Coloca la manzana en una celda libre al azar
+  function nuevaComida() {
+    let x, y;
+    do {
+      x = azar(LADO);
+      y = azar(LADO);
+    } while (ocupaSerpiente(x, y)); // se repite hasta hallar un hueco libre
+    comida = { x: x, y: y };
+  }
+
+  // El nivel sube cada 5 puntos
+  function nivelActual() {
+    return Math.floor(puntos / 5) + 1;
+  }
+
+  // Cuanto más alto el nivel, menos milisegundos entre pasos (más rápido)
+  function velocidadActual() {
+    const velocidad = VELOCIDAD_INICIAL - (puntos * 8);
+    return Math.max(VELOCIDAD_MINIMA, velocidad);
+  }
+
+  // Guarda y lee el récord en el navegador (si el navegador lo permite)
+  function cargarRecord() {
+    try {
+      const guardado = localStorage.getItem("recordSerpiente");
+      if (guardado) { record = parseInt(guardado, 10) || 0; }
+    } catch (e) {
+      record = 0; // si el navegador bloquea el almacenamiento, seguimos sin récord
+    }
+    elRecord.textContent = record;
+  }
+
+  function guardarRecord() {
+    if (puntos > record) {
+      record = puntos;
+      elRecord.textContent = record;
+      try {
+        localStorage.setItem("recordSerpiente", String(record));
+      } catch (e) {
+        // sin almacenamiento disponible: el récord solo dura la sesión
+      }
+    }
+  }
+
+  // --- 4. FLUJO DE LA PARTIDA ---
+
+  // Deja todo listo para empezar de cero
+  function iniciarJuego() {
+    serpiente = [
+      { x: 9, y: 10 },  // cabeza
+      { x: 8, y: 10 },
+      { x: 7, y: 10 }   // cola
+    ];
+    direccion = "derecha";
+    direccionPendiente = "derecha";
+    puntos = 0;
+    estado = "jugando";
+    nuevaComida();
+    actualizarMarcador();
+    ocultarCapa();
+    dibujar();
+  }
+
+  // Muestra la capa con un mensaje y su botón
+  function mostrarCapa(titulo, texto, boton) {
+    capaTitulo.textContent = titulo;
+    capaTexto.textContent = texto;
+    botonAccion.textContent = boton;
+    capa.classList.remove("oculta");
+  }
+
+  function ocultarCapa() {
+    capa.classList.add("oculta");
+  }
+
+  // Termina la partida con derrota o victoria
+  function terminar(resultado) {
+    estado = resultado;
+    guardarRecord();
+    if (resultado === "ganado") {
+      mostrarCapa("¡Ganaste!", "Completaste las " + OBJETIVO + " manzanas con " + puntos + " puntos.", "Jugar otra vez");
+    } else {
+      mostrarCapa("Perdiste", "Puntos: " + puntos + ". Récord: " + record + ".", "Reintentar");
+    }
+  }
+
+  // Actualiza los números de la parte de arriba
+  function actualizarMarcador() {
+    elPuntos.textContent = puntos;
+    elNivel.textContent = nivelActual();
+  }
+
+  // Cambia la dirección, sin permitir girar 180 grados de golpe
+  function cambiarDireccion(nueva) {
+    if (estado !== "jugando") { return; }
+    const opuestas = { arriba: "abajo", abajo: "arriba", izquierda: "derecha", derecha: "izquierda" };
+    if (nueva === direccion || nueva === opuestas[direccion]) { return; }
+    direccionPendiente = nueva;
+  }
+
+  // --- 5. UN PASO DE LA SERPIENTE ---
+  // Aquí ocurre toda la lógica: mover, comer y chocar.
+
+  function paso() {
+    direccion = direccionPendiente; // se aplica la dirección pedida por el jugador
+
+    // Calculamos la nueva cabeza según la dirección
+    const cabeza = serpiente[0];
+    let nuevaX = cabeza.x;
+    let nuevaY = cabeza.y;
+    if (direccion === "arriba") { nuevaY--; }
+    if (direccion === "abajo") { nuevaY++; }
+    if (direccion === "izquierda") { nuevaX--; }
+    if (direccion === "derecha") { nuevaX++; }
+
+    // ¿Chocó contra una pared?
+    if (nuevaX < 0 || nuevaX >= LADO || nuevaY < 0 || nuevaY >= LADO) {
+      terminar("perdido");
+      return;
+    }
+
+    // ¿Chocó contra su propio cuerpo?
+    // (la última parte de la cola se mueve, así que no cuenta como choque)
+    const cuerpo = serpiente.slice(0, serpiente.length - 1);
+    const choca = cuerpo.some(function (parte) {
+      return parte.x === nuevaX && parte.y === nuevaY;
+    });
+    if (choca) {
+      terminar("perdido");
+      return;
+    }
+
+    // Avanzamos: la nueva cabeza va al principio del arreglo
+    serpiente.unshift({ x: nuevaX, y: nuevaY });
+
+    // ¿Comió la manzana?
+    if (nuevaX === comida.x && nuevaY === comida.y) {
+      puntos++;
+      actualizarMarcador();
+      if (puntos >= OBJETIVO) {
+        terminar("ganado");
+        return;
+      }
+      nuevaComida(); // la serpiente crece porque no quitamos la cola
+    } else {
+      serpiente.pop(); // si no comió, la cola avanza y el largo no cambia
+    }
+
+    dibujar();
+  }
+
+  // --- 6. DIBUJO EN EL CANVAS ---
+
+  function dibujar() {
+    // Fondo del tablero
+    ctx.fillStyle = "#0b1119";
+    ctx.fillRect(0, 0, lienzo.width, lienzo.height);
+
+    // Cuadrícula suave para que se vean las celdas (líneas verticales y horizontales)
+    ctx.strokeStyle = "#141d29";
+    ctx.lineWidth = 1;
+    for (let i = 1; i < LADO; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * CELDA, 0); ctx.lineTo(i * CELDA, lienzo.height);
+      ctx.moveTo(0, i * CELDA); ctx.lineTo(lienzo.width, i * CELDA);
+      ctx.stroke();
+    }
+
+    // Manzana (círculo rojo con una hojita verde)
+    const cx = comida.x * CELDA + CELDA / 2;
+    const cy = comida.y * CELDA + CELDA / 2;
+    ctx.fillStyle = "#f85149";
+    ctx.beginPath();
+    ctx.arc(cx, cy, CELDA / 2 - 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#3fb950";
+    ctx.fillRect(cx - 1, cy - CELDA / 2 + 1, 2, 4);
+
+    // Serpiente: cada parte es un cuadro redondeado
+    serpiente.forEach(function (parte, indice) {
+      ctx.fillStyle = indice === 0 ? "#7ee787" : "#2ea043";
+      const x = parte.x * CELDA + 1;
+      const y = parte.y * CELDA + 1;
+      const tam = CELDA - 2;
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(x, y, tam, tam, 4);
+      } else {
+        ctx.rect(x, y, tam, tam); // respaldo para navegadores viejos
+      }
+      ctx.fill();
+    });
+
+    // Ojos de la cabeza, orientados según la dirección
+    const cabeza = serpiente[0];
+    const baseX = cabeza.x * CELDA;
+    const baseY = cabeza.y * CELDA;
+    ctx.fillStyle = "#0b1119";
+    if (direccion === "izquierda" || direccion === "derecha") {
+      const ojoX = direccion === "derecha" ? baseX + 13 : baseX + 5;
+      ctx.fillRect(ojoX, baseY + 5, 2, 2);
+      ctx.fillRect(ojoX, baseY + 13, 2, 2);
+    } else {
+      const ojoY = direccion === "abajo" ? baseY + 13 : baseY + 5;
+      ctx.fillRect(baseX + 5, ojoY, 2, 2);
+      ctx.fillRect(baseX + 13, ojoY, 2, 2);
+    }
+  }
+
+  // --- 7. BUCLE DEL JUEGO ---
+  // requestAnimationFrame llama a esta función ~60 veces por segundo;
+  // nosotros solo avanzamos la serpiente cuando pasa el tiempo de espera.
+
+  let acumulador = 0;
+  let ultimoTiempo = 0;
+
+  function bucle(tiempo) {
+    if (!ultimoTiempo) { ultimoTiempo = tiempo; }
+    const delta = tiempo - ultimoTiempo; // milisegundos desde el cuadro anterior
+    ultimoTiempo = tiempo;
+
+    if (estado === "jugando") {
+      acumulador += delta;
+      if (acumulador >= velocidadActual()) {
+        acumulador = 0;
+        paso();
+      }
+    }
+
+    requestAnimationFrame(bucle);
+  }
+
+  // --- 8. CONTROLES ---
+
+  // Teclado: flechas, WASD, P para pausa, Enter para jugar
+  document.addEventListener("keydown", function (evento) {
+    const teclas = {
+      ArrowUp: "arriba", ArrowDown: "abajo", ArrowLeft: "izquierda", ArrowRight: "derecha",
+      w: "arriba", s: "abajo", a: "izquierda", d: "derecha",
+      W: "arriba", S: "abajo", A: "izquierda", D: "derecha"
+    };
+
+    if (teclas[evento.key]) {
+      evento.preventDefault(); // evita que la página se desplace con las flechas
+      cambiarDireccion(teclas[evento.key]);
+      return;
+    }
+
+    if (evento.key === "p" || evento.key === "P") {
+      alternarPausa();
+      return;
+    }
+
+    if (evento.key === "Enter" || evento.key === " ") {
+      evento.preventDefault();
+      if (estado === "listo" || estado === "perdido" || estado === "ganado") {
+        iniciarJuego();
+      }
+    }
+  });
+
+  // Botones de flechas en pantalla (funcionan con mouse y con el dedo)
+  document.querySelectorAll(".controles button").forEach(function (boton) {
+    boton.addEventListener("pointerdown", function (evento) {
+      evento.preventDefault();
+      cambiarDireccion(boton.dataset.dir);
+    });
+  });
+
+  // Botón principal: Jugar / Reintentar / Continuar
+  botonAccion.addEventListener("click", function () {
+    if (estado === "pausa") {
+      alternarPausa();
+    } else {
+      iniciarJuego();
+    }
+  });
+
+  // Pausa y reanuda la partida
+  function alternarPausa() {
+    if (estado === "jugando") {
+      estado = "pausa";
+      mostrarCapa("Pausa", "Puntos: " + puntos + ". Presiona P o el botón para seguir.", "Continuar");
+    } else if (estado === "pausa") {
+      estado = "jugando";
+      acumulador = 0;
+      ocultarCapa();
+    }
+  }
+
+  // Si la pestaña pierde el foco, se pausa sola (no se pierde la partida)
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden && estado === "jugando") { alternarPausa(); }
+  });
+
+  // --- 9. ARRANQUE ---
+
+  cargarRecord();
+  iniciarJuego();  // deja la serpiente, la comida y el marcador listos
+  estado = "listo"; // pero la partida no empieza hasta que el jugador pulse Jugar
+  mostrarCapa("Serpiente", "Come las manzanas y crece sin chocar contra las paredes.", "Jugar");
+
+  // Arrancamos el bucle de dibujo
+  requestAnimationFrame(bucle);
+</script>
+</body>
+</html>
